@@ -1,7 +1,7 @@
 metadata:
   format: Lava-Test Test Definition 1.0
   name: Video_V4L2_LocalClips
-  description: "Run Video V4L2 runner with local clips tar and custom .ko dir; run downstream then upstream"
+  description: "Run Video V4L2 runner with local clips tar and custom .ko dir; downstream then upstream on dual-stack platforms, upstream only on the rest"
   maintainer:
     - smuppand@qti.qualcomm.com
   os:
@@ -58,6 +58,7 @@ run:
         DEVTYPE_RAW="${DEVICE_TYPE:-${LAVA_DEVICE_TYPE:-${LAVA_DEVICE_TYPE_NAME:-${DEVICE_TYPE_NAME:-}}}}"
         DEVTYPE="$(printf '%s' "$DEVTYPE_RAW" | tr '[:upper:]' '[:lower:]')"
 
+        # Exact names first, broad wildcards last.
         case "$DEVTYPE" in
           qcs8300-ride|qcs8300-ride-sx|iq-8275-evk)
             PLATFORM="monaco"
@@ -68,8 +69,26 @@ run:
           qcs6490-rb3gen2|rb3gen2|qcs6490-rb3gen2-core-kit)
             PLATFORM="kodiak"
             ;;
+          hamoa|iq-x7181-evk|iq-x7181)
+            PLATFORM="hamoa"
+            ;;
+          purwa|iq-x5121-evk|iq-x5121)
+            PLATFORM="purwa"
+            ;;
+          qcs615-ride|iq-615-evk|*talos*)
+            PLATFORM="talos"
+            ;;
           *glymur*)
             PLATFORM="glymur"
+            ;;
+          *pakala*|*sm8750*)
+            PLATFORM="pakala"
+            ;;
+          *kaanapali*|*kaanapalli*)
+            PLATFORM="kaanapali"
+            ;;
+          shikra|*shikra*)
+            PLATFORM="shikra"
             ;;
           *)
             PLATFORM=""
@@ -106,7 +125,7 @@ run:
       nmcli connection show --active
       sleep 5
       nmcli connection show --active
-      
+
       echo "--- ip route ---"
       ip route
 
@@ -126,7 +145,8 @@ run:
         HYDRA_ACTIVE="yes"
       fi
 
-      WLAN_IP="$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^wlan/ {print $4; exit}')"
+      # Match wlan0, wlp1s0, wlx..., etc.
+      WLAN_IP="$(ip -4 -o addr show 2>/dev/null | awk '$2 ~ /^wl/ {print $4; exit}')"
 
       echo "INFO: Hydra active in NetworkManager: $HYDRA_ACTIVE"
       echo "INFO: wlan IPv4 address: ${WLAN_IP:-none}"
@@ -201,17 +221,28 @@ run:
         fi
       fi
 
+      # Accept the common misspelling.
+      [ "$PLATFORM" = "kaanapalli" ] && PLATFORM="kaanapali"
+
+      # Stack policy:
+      #   kodiak, lemans, monaco, glymur                      -> downstream (overlay) + upstream (base)
+      #   talos, pakala, hamoa, purwa, kaanapali, shikra      -> upstream (base) only
       case "$PLATFORM" in
         kodiak|lemans|monaco|glymur)
+          RUN_DOWNSTREAM=1
+          ;;
+        talos|pakala|hamoa|purwa|kaanapali|shikra)
+          RUN_DOWNSTREAM=0
           ;;
         *)
           echo "ERROR: Unsupported or undetected platform '${PLATFORM:-unknown}'."
-          echo "Supported platforms: kodiak, lemans, monaco, glymur."
+          echo "Both stacks: kodiak, lemans, monaco, glymur."
+          echo "Upstream only: talos, pakala, hamoa, purwa, kaanapali, shikra."
           exit 1
           ;;
       esac
 
-      echo "INFO: Platform: $PLATFORM"
+      echo "INFO: Platform: $PLATFORM (run downstream: $RUN_DOWNSTREAM)"
       echo "INFO: Testkit root runner: $ROOT_RUN"
       echo "INFO: Stack-aware V4L2 runner: $V4L2_RUN"
 
@@ -300,15 +331,24 @@ run:
         fi
       }
 
-      # Required order: downstream/overlay first, then upstream/base.
-      run_stack_and_testkit "downstream" "overlay"
+      # Required order: downstream/overlay first (dual-stack platforms only), then upstream/base.
+      if [ "$RUN_DOWNSTREAM" -eq 1 ]; then
+        run_stack_and_testkit "downstream" "overlay"
+      else
+        echo "INFO: $PLATFORM is upstream-only; skipping downstream pass."
+      fi
       run_stack_and_testkit "upstream" "base"
 
       echo
       echo "====================== Final status ======================"
       echo "Platform:                  $PLATFORM"
-      echo "Downstream V4L2 runner:    $DOWNSTREAM_RC"
-      echo "Downstream video suite:    $DOWNSTREAM_SUITE_RC"
+      if [ "$RUN_DOWNSTREAM" -eq 1 ]; then
+        echo "Downstream V4L2 runner:    $DOWNSTREAM_RC"
+        echo "Downstream video suite:    $DOWNSTREAM_SUITE_RC"
+      else
+        echo "Downstream V4L2 runner:    skipped (upstream-only)"
+        echo "Downstream video suite:    skipped (upstream-only)"
+      fi
       echo "Upstream V4L2 runner:      $UPSTREAM_RC"
       echo "Upstream video suite:      $UPSTREAM_SUITE_RC"
       echo "Complete run log:          $RUN_LOG"
