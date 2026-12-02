@@ -69,10 +69,10 @@ run:
           qcs6490-rb3gen2|rb3gen2|qcs6490-rb3gen2-core-kit)
             PLATFORM="kodiak"
             ;;
-          hamoa|iq-x7181-evk|iq-x7181)
+          hamoa|hamoa-evk|iq-x7181-evk|iq-x7181)
             PLATFORM="hamoa"
             ;;
-          purwa|iq-x5121-evk|iq-x5121)
+          purwa|purwa-evk|iq-x5121-evk|iq-x5121)
             PLATFORM="purwa"
             ;;
           qcs615-ride|iq-615-evk|*talos*)
@@ -270,6 +270,38 @@ run:
       DOWNSTREAM_SUITE_RC=0
       UPSTREAM_SUITE_RC=0
 
+      # Returns 0 when the upstream (iris) driver is loaded and no downstream
+      # venus_core module is present.
+      upstream_modules_loaded() {
+        lsmod 2>/dev/null | grep -Eq '^(qcom_iris|iris_vpu|iris)[[:space:]]' || return 1
+        if lsmod 2>/dev/null | grep -q '^venus_core[[:space:]]'; then
+          return 1
+        fi
+        return 0
+      }
+
+      # Returns 0 when the requested stack is confirmed for this pass.
+      stack_confirmed() {
+        local stack="$1"
+        local log="$2"
+
+        if grep -Fq "Video stack (post): $stack" "$log"; then
+          return 0
+        fi
+
+        # Upstream-only platforms: the helper library may report "unknown".
+        # Accept it only if the upstream iris driver is actually loaded.
+        if [ "$RUN_DOWNSTREAM" -eq 0 ] && [ "$stack" = "upstream" ] && \
+           grep -Fq "Video stack (post): unknown" "$log" && \
+           upstream_modules_loaded; then
+          echo "WARN: Runner reported stack 'unknown' on upstream-only platform $PLATFORM,"
+          echo "WARN: but the iris module is loaded and venus_core is absent; treating as upstream."
+          return 0
+        fi
+
+        return 1
+      }
+
       run_stack_and_testkit() {
         local stack="$1"
         local v4l2_stack="$2"
@@ -297,7 +329,7 @@ run:
         ) 2>&1 | tee "$v4l2_log"
         v4l2_rc=${PIPESTATUS[0]}
 
-        if ! grep -Fq "Video stack (post): $stack" "$v4l2_log"; then
+        if ! stack_confirmed "$stack" "$v4l2_log"; then
           echo "ERROR: Could not confirm that the device reached the $stack stack."
           echo "Skipping testkit root runner for this pass to avoid testing the wrong stack."
           suite_rc=1
