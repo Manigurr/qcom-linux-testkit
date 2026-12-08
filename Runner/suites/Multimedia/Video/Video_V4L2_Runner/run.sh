@@ -867,6 +867,7 @@ if [ -z "$post_stack" ] || [ "$post_stack" = "unknown" ]; then
 fi
 
 log_info "Video stack (post): $post_stack"
+echo "Video stack (post): $post_stack"
 
 video_dump_stack_state "post" "$video_stack_probe_mode"
 
